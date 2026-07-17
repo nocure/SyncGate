@@ -1,0 +1,13 @@
+[Unit]
+Description=Run Rclone Sync
+
+[Timer]
+# 每 12 小時執行
+OnCalendar=*-*-* 00/12:00:00
+# 隨機延後啟動時間，避免多個排程同時啟動
+RandomizedDelaySec=30m
+# 確保錯過的排程（如關機時）在下次開機後補執行
+Persistent=true
+
+[Install]
+WantedBy=timers.target

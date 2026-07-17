@@ -1,0 +1,12 @@
+[Unit]
+Description=Rclone Sync to pCloud
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# 執行路徑請確保與你的腳本位置一致
+ExecStart=/usr/local/bin/rclone_sync confirm
+# 以 root 執行
+User=root
+# 腳本執行若失敗，Systemd 會記錄錯誤狀態

@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+import sys
+import os
+import subprocess
+import datetime
+
+# --- 設定區 ---
+REMOTE = "my_pcloud_account:/rclone/files_sync"
+LOCAL = "/files"
+REMOTE_LIST = "/tmp/remote_list.txt"
+LOCAL_LIST = "/tmp/local_list.txt"
+COPY_QUEUE = "/tmp/copy_queue.txt"
+DELETE_QUEUE = "/tmp/delete_queue.txt"
+
+# 排除規則更新
+# 1. */.recycle/** : 匹配任何用戶目錄下的 .recycle 資料夾及其所有內容
+# 2. .Trash/** : 匹配系統回收筒
+EXCLUDE_PATTERNS = ["*.log", "*.bak", "*.tmp", "tmp/**", ".tmp/**", ".Trash/**", "*/.recycle/**"]
+
+def log(message):
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    print(f"{now} {message}")
+
+def run_command(cmd):
+    """執行外部指令，即時輸出日誌"""
+    process = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True
+    )
+    for line in process.stdout:
+        print(line.strip())
+    
+    return_code = process.wait()
+    if return_code != 0:
+        log(f"錯誤: 指令執行失敗 (Exit Code: {return_code})")
+        sys.exit(return_code)
+    return return_code
+
+def load_list(filename):
+    """讀取 rclone lsf 輸出的清單"""
+    data = {}
+    if not os.path.exists(filename):
+        return data
+    with open(filename, 'r', encoding='utf-8') as f:
+        for line in f:
+            parts = line.strip().split(';', 2)
+            if len(parts) == 3:
+                size, time, path = parts
+                data[path] = (size, time)
+    return data
+
+def main():
+    # 判斷是否為正式執行
+    is_confirm = len(sys.argv) > 1 and sys.argv[1] == "confirm"
+    dry_run_flag = [] if is_confirm else ["--dry-run"]
+    mode_text = "(正式執行中)" if is_confirm else "(模擬執行 dry-run 模式)"
+
+    log(f"同步開始 {mode_text}")
+
+    # 建立 rclone 用的排除參數
+    rclone_excludes = []
+    for p in EXCLUDE_PATTERNS:
+        rclone_excludes.extend(["--exclude", p])
+
+    try:
+        # 1. 獲取遠端清單 (不套用排除，獲取完整清單)
+        log("正在獲取遠端清單 (完整清單)...")
+        with open(REMOTE_LIST, "w") as f:
+            subprocess.run(["rclone", "lsf", "-R", "--files-only", "--format", "stp", "--separator", ";", REMOTE], 
+                           stdout=f, check=True)
+
+        # 2. 獲取本地清單 (套用排除規則)
+        log("正在獲取本地清單 (套用排除規則)...")
+        cmd_local = ["rclone", "lsf", "-R", "--files-only", "--links", "--format", "stp", "--separator", ";", LOCAL] + rclone_excludes
+        with open(LOCAL_LIST, "w") as f:
+            subprocess.run(cmd_local, stdout=f, check=True)
+
+        # 3. 比對邏輯
+        log("開始進行資料比對...")
+        local_data = load_list(LOCAL_LIST)
+        remote_data = load_list(REMOTE_LIST)
+
+        # 決定 Copy: 本地清單中有，但遠端無或不同者
+        copy_list = [path for path, info in local_data.items() if path not in remote_data or remote_data[path] != info]
+        
+        # 決定 Delete: 遠端清單中有，但本地清單無者 (包含本地被排除的檔案)
+        delete_list = [path for path in remote_data if path not in local_data]
+
+        with open(COPY_QUEUE, 'w', encoding='utf-8') as f:
+            if copy_list:
+                f.write('\n'.join(copy_list))
+        
+        with open(DELETE_QUEUE, 'w', encoding='utf-8') as f:
+            if delete_list:
+                f.write('\n'.join(delete_list))
+
+        log(f"比對完成: 待複製 {len(copy_list)} 筆, 待刪除 {len(delete_list)} 筆")
+
+        # 4. 執行同步動作
+        if copy_list:
+            log(f"執行 rclone copy... {mode_text}")
+            # 注意：copy 階段需帶入 rclone_excludes 以確保傳輸時排除正確檔案
+            cmd_copy = ["rclone", "copy", LOCAL, REMOTE, "--files-from", COPY_QUEUE, "-v", "--no-traverse", "--links", "--files-only", "--local-no-check-updated", "--log-file", "/var/log/rclone-sync.log"] + dry_run_flag
+            run_command(cmd_copy)
+        else:
+            log("無須複製檔案。")
+
+        if delete_list:
+            log(f"執行 rclone delete... {mode_text}")
+            # 刪除階段直接依據 delete_list 執行，不進行額外過濾
+            cmd_delete = ["rclone", "delete", REMOTE, "--files-from", DELETE_QUEUE, "-v", "--no-traverse", "--log-file", "/var/log/rclone-sync.log"] + dry_run_flag
+            run_command(cmd_delete)
+        else:
+            log("無須刪除檔案。")
+
+        log(f"同步程序成功執行完畢 {mode_text}。")
+
+    except subprocess.CalledProcessError as e:
+        log(f"嚴重錯誤: 獲取清單失敗。")
+        sys.exit(e.returncode)
+    except Exception as e:
+        log(f"發生錯誤: {e}")
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()
