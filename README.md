@@ -1,6 +1,6 @@
 # SyncGate
 結合 Python、Rclone、Systemd 及 pCloud 檔案同步方案說明文件
-由於 rClone sync 對接 pCloud 同步數十萬檔案相當慢，要數小時才能完成，故利用 python 寫一個等效功能，排除上傳時間，取的檔案差異列表只需要幾分鐘。
+由於 rClone sync 對接 pCloud 同步數十萬檔案相當慢，要數小時才能完成，故利用 python 寫一個等效功能，排除上傳時間，取得檔案差異列表只需要幾分鐘。
 
 python 程式由 AI 生成的。
 
